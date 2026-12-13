@@ -5,6 +5,9 @@ import { readSession } from "@/lib/session";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+const MODEL = "gpt-6.3-astra:free";
+const GATEWAY_BASE_URL = "https://api.experientiallabs.ai/v1";
+
 const requestSchema = z.object({
   question: z.string().trim().min(3, "Vui lòng nhập câu hỏi dài hơn.")
     .max(4_000, "Câu hỏi tối đa 4.000 ký tự."),
@@ -22,17 +25,19 @@ GIỚI HẠN QUAN TRỌNG:
 - Nếu thiếu dữ liệu, nói rõ điều chưa biết và hỏi tối đa 3 câu làm rõ.
 - Không tự thực hiện hay tuyên bố đã thực hiện hành động; chỉ phân tích và đề xuất.`;
 
-function extractText(payload: unknown): string {
-  if (!payload || typeof payload !== "object") return "";
-  const record = payload as {
-    output_text?: unknown;
-    output?: Array<{ content?: Array<{ type?: string; text?: unknown }> }>;
-  };
-  if (typeof record.output_text === "string") return record.output_text.trim();
-  const parts = (record.output ?? []).flatMap((item) => item.content ?? [])
-    .filter((part) => part.type === "output_text" && typeof part.text === "string")
-    .map((part) => part.text as string);
-  return parts.join("\n").trim();
+type ChatCompletionResponse = {
+  choices?: Array<{ message?: { content?: string | Array<{ type?: string; text?: string }> | null } }>;
+  usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+};
+
+function extractText(payload: ChatCompletionResponse): string {
+  const content = payload.choices?.[0]?.message?.content;
+  if (typeof content === "string") return content.trim();
+  if (Array.isArray(content)) {
+    return content.filter((part) => part.type === "text" && typeof part.text === "string")
+      .map((part) => part.text as string).join("\n").trim();
+  }
+  return "";
 }
 
 export async function POST(request: NextRequest) {
@@ -66,30 +71,29 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const apiKey = process.env.OPENAI_API_KEY;
-  const model = process.env.OPENAI_MODEL;
-  if (!apiKey || !model) {
+  const apiKey = process.env.EXPLABS_API_KEY;
+  if (!apiKey) {
     return NextResponse.json(
-      { error: "AI Copilot chưa được cấu hình. Quản trị viên cần thiết lập OPENAI_API_KEY và OPENAI_MODEL ở môi trường server." },
+      { error: "AI Copilot chưa được cấu hình. Quản trị viên cần thiết lập EXPLABS_API_KEY trong môi trường server." },
       { status: 503 },
     );
   }
 
   try {
-    const response = await fetch("https://api.openai.com/v1/responses", {
+    const response = await fetch(`${GATEWAY_BASE_URL}/chat/completions`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model,
-        instructions,
-        input: [
-          { role: "user", content: [{ type: "input_text", text: `Vai trò người dùng PK LASER OS: ${session.role}.\nCâu hỏi:\n${parsed.data.question}` }] },
+        model: MODEL,
+        messages: [
+          { role: "system", content: instructions },
+          { role: "user", content: `Vai trò người dùng PK LASER OS: ${session.role}.\nCâu hỏi:\n${parsed.data.question}` },
         ],
-        max_output_tokens: 1_200,
-        store: false,
+        max_tokens: 1_200,
+        stream: false,
       }),
       signal: AbortSignal.timeout(25_000),
       cache: "no-store",
@@ -105,7 +109,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const answer = extractText(await response.json());
+    const payload = await response.json() as ChatCompletionResponse;
+    const answer = extractText(payload);
     if (!answer) {
       return NextResponse.json({ error: "AI chưa tạo được câu trả lời hoàn chỉnh. Vui lòng thử lại." }, { status: 502 });
     }
@@ -113,7 +118,12 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       answer,
       mode: "read_only_copilot",
-      model,
+      model: MODEL,
+      usage: {
+        prompt_tokens: payload.usage?.prompt_tokens ?? null,
+        completion_tokens: payload.usage?.completion_tokens ?? null,
+        total_tokens: payload.usage?.total_tokens ?? null,
+      },
       generatedAt: new Date().toISOString(),
       limitations: [
         "Chưa truy cập CRM, cơ sở dữ liệu hoặc tài liệu nội bộ.",
