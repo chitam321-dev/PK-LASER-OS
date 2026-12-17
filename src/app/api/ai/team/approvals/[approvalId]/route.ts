@@ -1,0 +1,7 @@
+import {NextRequest,NextResponse} from "next/server";
+import {z} from "zod";
+import {readSession} from "@/lib/session";
+import {decideApproval} from "@/lib/ai/team/store";
+export const runtime="nodejs",dynamic="force-dynamic";
+const schema=z.object({decision:z.enum(["approved","rejected"]),note:z.string().trim().min(3).max(1000)});
+export async function POST(req:NextRequest,ctx:{params:Promise<{approvalId:string}>}){const s=await readSession();if(!s)return NextResponse.json({error:"Unauthorized"},{status:401});if(s.role!=="admin")return NextResponse.json({error:"Forbidden"},{status:403});const {approvalId}=await ctx.params;if(!z.string().uuid().safeParse(approvalId).success)return NextResponse.json({error:"Invalid approvalId"},{status:400});let raw:unknown;try{raw=await req.json();}catch{return NextResponse.json({error:"Invalid JSON"},{status:400});}const p=schema.safeParse(raw);if(!p.success)return NextResponse.json({error:"Invalid decision"},{status:400});try{const approval=await decideApproval({approvalId,actorId:s.userId,decision:p.data.decision,note:p.data.note});if(!approval)return NextResponse.json({error:"Approval missing, expired or already reviewed"},{status:409});return NextResponse.json({approval,execution:"not_executed",message:"Approval is recorded only; a separately authorized executor is required."});}catch{return NextResponse.json({error:"AI_TEAM_DATABASE_UNAVAILABLE"},{status:503});}}

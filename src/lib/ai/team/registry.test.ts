@@ -1,0 +1,10 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {AGENT_REGISTRY,isAgentId} from "./registry";
+import {selectSpecialists} from "./orchestrator";
+import {evaluateTeamAction} from "./policy";
+test("registry has one leader and five specialist agents",()=>{assert.deepEqual(Object.keys(AGENT_REGISTRY).sort(),["leader","marketing","operations","rnd","sales","technical"]);assert.equal(isAgentId("technical"),true);assert.equal(isAgentId("unknown"),false);});
+test("router selects domain specialists and limits fanout",()=>{assert.deepEqual(selectSpecialists("Tư vấn servo và lỗi máy Laser"),["technical"]);assert.deepEqual(selectSpecialists("SEO Facebook và chiến dịch bán phụ kiện"),["sales","marketing"]);assert.ok(selectSpecialists("máy laser SEO tồn kho thiết kế CAD").length<=3);});
+test("external and shared writes require approval",()=>{for(const action of ["send_external","write_internal","mutate_shared_database"] as const){const r=evaluateTeamAction({action,risk:"medium",environment:"preview",approvalRecorded:false});assert.equal(r.allowed,false);assert.equal(r.requiresHumanApproval,true);}});
+test("production deploy blocked even when approved",()=>{assert.equal(evaluateTeamAction({action:"deploy_production",risk:"low",environment:"preview",approvalRecorded:true}).allowed,false);});
+test("critical risk is read-only",()=>{assert.equal(evaluateTeamAction({action:"send_external",risk:"critical",environment:"preview",approvalRecorded:true}).allowed,false);});
