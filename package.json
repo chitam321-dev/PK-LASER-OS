@@ -13,7 +13,8 @@
     "db:migrate": "drizzle-kit migrate",
     "db:seed-admin": "tsx scripts/seed-admin.ts",
     "test:knowledge-contracts": "tsx --test src/lib/knowledge/ingestion-contracts.test.ts",
-    "test:google-drive-crypto": "tsx --test src/lib/google-drive/crypto.test.ts"
+    "test:google-drive-crypto": "tsx --test src/lib/google-drive/crypto.test.ts",
+    "test:ai-team": "tsx --test src/lib/ai/team/registry.test.ts"
   },
   "dependencies": {
     "@neondatabase/serverless": "1.0.1",
